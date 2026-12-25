@@ -18,8 +18,8 @@ for the two tiers that are green. What's substituted:
   as part of USB PHY power-up, unrelated to a host being attached;
   Renode's stub never does) — `usb_enable()` hangs forever before
   `main()`, unconditionally, regardless of USB class (HID, CDC-ACM,
-  whatever). USB is simply not usable under this Renode nRF52840 model,
-  full stop. The RPC *byte framing on the wire* is identical either way
+  whatever). This limitation applies to the bundled UART test platform.
+  The RPC *byte framing on the wire* is identical either way
   (see `app/src/studio/uart_rpc_transport.c` in the ZMK checkout selected by
   `west list zmk -f '{abspath}'`); only the
   physical carrier changes, and — see below — how the transport gets
@@ -31,6 +31,15 @@ for the two tiers that are green. What's substituted:
 - **Everything else is real**: real ARM Cortex-M4 execution, real ZMK
   keymap/kscan/RPC/split C code, real nanopb-encoded protobuf messages
   parsed by the actual firmware.
+
+### DYA2 USB CDC and watchdog resets
+
+For the flashable DYA2 pair, use the [DYA Studio Renode firmware guide](https://github.com/cormoran/dya-studio/blob/677177c2c9d1e2983aedbee11c895e4e7dc85cc4/e2e/renode/firmware/README.md).
+It uses a functional USB device model and a wired peer on UART0. This
+skill's generic UART1 split platform lacks both that USB model and battery
+SAADC completion. If USB appears to time out or a board resets after about
+ten **virtual** seconds, [inspect the watchdog channel and blocked work queue](references/renode-notes.md#dya2-battery-sampling-and-watchdog-resets)
+before changing timeouts. Keep freeze detection enabled when validating the fix.
 
 ## Tier Matrix
 
