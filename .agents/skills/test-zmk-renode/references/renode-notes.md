@@ -61,8 +61,8 @@ non-obvious behavior here cost real debugging time to pin down.
 
 - Renode's bundled `platforms/cpus/nrf52840.repl` is a generic, board-agnostic
   nRF52840 description (CPU, NVIC, uart0/uart1, radio, flash, ram, GPIO,
-  timers, RNG, etc.) — exactly what a XIAO nRF52840 needs, since the XIAO
-  adds no on-die peripherals beyond bare silicon. We keep a checked-in copy
+  timers, RNG, etc.). The peripherals needed depend on the firmware and
+  board wiring. We keep a checked-in copy
   at `platforms/xiao_nrf52840.repl` (from Renode 1.16.1) so the test rig
   doesn't depend on the install layout of whatever Renode happens to be on
   `$PATH`.
@@ -158,6 +158,46 @@ register ... (10000)` repeating forever to catch it).
    -DCONFIG_UART_CONSOLE=y -DCONFIG_UART_INTERRUPT_DRIVEN=y` explicitly
    (this mirrors what ZMK's own `ZMK_USB_LOGGING`/`ZMK_RTT_LOGGING` Kconfig
    options `select`, just retargeted at a plain UART instead of USB/RTT).
+
+## DYA2 battery sampling and watchdog resets
+
+A USB CDC timeout can be a symptom of a reset **after** boot. On the
+DYA2 wired pair under Renode 1.16.1, the central reached USB readiness
+but reset after about ten seconds of guest time. Without the UF2 bootloader
+in flash, both PC and the vector table offset then read zero. A longer host
+wait cannot recover that session.
+
+1. Select the central with `mach set "dya2_right"`. Compare
+   `machine ElapsedVirtualTime`, `sysbus.cpu PC` and
+   `sysbus.cpu VectorTableOffset`
+   across the configured watchdog interval. Use the actual ELF and
+   `.config` for symbols, load offset and timing. A stopped CPU alone
+   does not identify the cause.
+2. Resolve `watchdog_freeze_channel_fired` with `arm-none-eabi-nm` on the
+   central ELF. Break at entry before the reset, then inspect
+   `sysbus.cpu GetRegister 0` (channel ID) and `sysbus.cpu GetRegister 1`
+   (monitor pointer). In the affected build, channel 1 monitored
+   `lowprio_work_q`. The five-second feed was queued behind
+   `zmk_battery_update → bvd_sample_fetch → adc_context_wait_for_completion`.
+   The system queue could still feed its own channel.
+3. Check both platform descriptions for a functional nRF52840 SAADC at
+   `0x40007000` wired to IRQ 7. A register stub leaves Zephyr waiting
+   for the conversion interrupt. The [DYA2 SAADC model](https://github.com/cormoran/dya-studio/blob/677177c2c9d1e2983aedbee11c895e4e7dc85cc4/e2e/renode/platforms/models/DyaBatterySaadc.cs)
+   writes a synthetic sample to SRAM via EasyDMA and signals completion.
+   For the single-channel battery read, check that
+   `sysbus ReadDoubleWord 0x40007634` (`RESULT.AMOUNT`) reports one.
+4. Retest the same pair with `CONFIG_ZMK_WATCHDOG_FREEZE_DETECT=y`.
+   For USB, wait for `USBPULLUP.CONNECT` (`sysbus ReadDoubleWord 0x40027504`),
+   pause both peers during CDC bridge attachment, then resume both and
+   reselect the central. Check `sysbus.bridge_cdc0 IsWired` and CPU state
+   beyond the next battery update. The DYA2 run retained CDC and VTOR
+   `0x27000` through 91 virtual seconds, past the 60-second sampling interval.
+
+The [PR run](https://github.com/cormoran/dya-studio/actions/runs/51730702318)
+and [manual run](https://github.com/cormoran/dya-studio/actions/runs/51730693595)
+each passed eight active specs on each DYA2 topology without retries.
+These results cover DYA Studio's emulator platforms. Battery voltage
+accuracy and physical half-duplex timing require hardware measurements.
 
 ## ZMK's Studio RPC transport is gated behind USB HID readiness
 
